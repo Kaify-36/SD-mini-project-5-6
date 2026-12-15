@@ -1,0 +1,49 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Signed in, with a verified institutional (ac.bd or subdomain) email.
+    function isVerifiedStudent() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email.lower().matches('^[^@]+@([a-z0-9-]+[.])*ac[.]bd$');
+    }
+
+    // The given userId belongs to the person making the request.
+    function isOwner(userId) {
+      return userId == request.auth.uid;
+    }
+
+    // title and content must be non-blank strings within the size limits.
+    function hasValidText(data) {
+      return data.title is string
+        && data.title.size() <= 100
+        && data.title.matches('(?s).*\\S.*')
+        && data.content is string
+        && data.content.size() <= 5000
+        && data.content.matches('(?s).*\\S.*');
+    }
+
+    match /notes/{noteId} {
+      allow read: if isVerifiedStudent() && isOwner(resource.data.userId);
+
+      allow create: if isVerifiedStudent()
+        && isOwner(request.resource.data.userId)
+        && request.resource.data.keys().hasAll(['title', 'content', 'userId', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['title', 'content', 'userId', 'createdAt'])
+        && request.resource.data.createdAt == request.time
+        && hasValidText(request.resource.data);
+
+      // Only title and content may change; ownership and creation time are fixed.
+      allow update: if isVerifiedStudent()
+        && isOwner(resource.data.userId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['title', 'content'])
+        && hasValidText(request.resource.data);
+
+      allow delete: if isVerifiedStudent() && isOwner(resource.data.userId);
+    }
+
+    // Everything else is closed by default: no other collection is accessible.
+  }
+}
